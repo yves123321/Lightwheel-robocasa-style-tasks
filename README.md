@@ -1,178 +1,355 @@
-# LW-BenchHub
+# RoboCasa-style Tasks in Isaac Sim / Lightwheel
 
-<div align="center">
+This repository snapshot is used for a feasibility study: can RoboCasa-style kitchen manipulation tasks, originally built around MuJoCo, be run or adapted in NVIDIA Isaac Sim / Lightwheel so that large numbers of parallel simulation environments can be used for higher-throughput training and evaluation?
 
-![LW-BenchHub Kitchens](./images/lw-benchhub-kitchens.png)
+The current code is not a full RoboCasa migration. It contains two related experiment tracks:
 
-**A unified benchmark hub built on Isaac Lab–Arena for embodied AI, providing consistent interfaces, realistic environments, multi-robot support, and ready-to-run large-scale evaluation.**
+- Early Isaac Sim proxy experiments: simplified `ButtonPressProxy` tasks outside this LW-BenchHub tree, used to validate parallel scene construction and step-throughput measurement.
+- Lightwheel / LW-BenchHub experiments: real Lightwheel RoboCasa/LIBERO-style tasks running in Isaac Sim / Isaac Lab, with benchmark scripts and contact-observation probes in this repository.
 
-[![Python](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
-[![CUDA](https://img.shields.io/badge/CUDA-12.8-green.svg)](https://developer.nvidia.com/cuda-toolkit)
-[![Isaac Lab](https://img.shields.io/badge/Isaac%20Lab-5.0.0-orange.svg)](https://isaac-sim.github.io/IsaacLab/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
-[![Documentation](https://img.shields.io/badge/docs-lwlab--docs.lightwheel.net-brightgreen.svg)](https://docs.lightwheel.net/lw_benchhub)
+The most important current result is that the real Lightwheel task `L90K1PutTheBlackBowlOnThePlate` with `DoublePiper-Abs` in layout `libero-1-1` runs with multiple parallel environments on `cuda:0`, and environment throughput scales nearly linearly up to 16 environments in the recorded benchmark.
 
+## Directory Structure
 
+Important paths in this workspace:
 
-[Documentation](https://docs.lightwheel.net/lw_benchhub) • [Dataset](https://huggingface.co/LightwheelAI/datasets) • [Quick Start](#quick-start) • [Installation](#installation) • [Project Structure](#project-structure)
+```text
+/home/ubuntu/isaacsim_mycode/
+  isaac_button_gpu_benchmark*.py       # early Isaac Sim ButtonPressProxy benchmarks
+  speed_results-*.csv                  # early proxy benchmark CSVs
+  gpu_check.log, test_gpu16.log        # GPU Dynamics API/debug logs
 
-</div>
-
----
-
-## Overview
-
-**LW-BenchHub** is an end-to-end robotics simulation benchmark platform developed by the **Lightwheel team**, specifically designed for evaluating robots in kitchen manipulation and loco-manipulation tasks. Built on NVIDIA's **Isaac Lab-Arena**, LW-BenchHub provides a comprehensive platform that seamlessly integrates teleoperation data collection with reinforcement learning training workflows.
-
-### Key Features
-
-- **Multi-Robot Support** – Features 7 adapted robot types (Unitree G1, PandaOmron, DoublePanda, Agilex Piper, ARX X7s, Franka, and LeRobot SO100/101 Arm), comprising a total of 27 specific robot variants.
-- **Realistic Kitchen Environments** – Large-scale kitchen scenarios with 10 layouts and 10 style combinations, offering 100 unique configurations using high‑fidelity assets pulled via the [Lightwheel SDK](https://docs.lightwheel.net/sdk/).
-- **Flexible Input Devices** - Support for keyboard, VR(Vision Pro, PICO, Meta Quest), and Leader-Follower Arm.
-- **Rich Task Suite** – 268 ready-to-use tasks (130 Lightwheel-LIBERO-Tasks, 138 Lightwheel-Robocasa-Tasks), covering kitchen manipulation, loco-manipulation, table-top actions, atomic skills, navigation, and long-horizon compositional tasks.
-- **Complete Data Pipeline** - End-to-end workflow from teleoperation to policy deployment.
-- **Intuitive and reproducible RL configuration design** – Supports generic RL configuration for a class of robots and tasks through a decorator-based binding mechanism, enabling modular registration and effortless switching or reproduction of RL setups. Seamlessly integrates with open-source RL libraries such as rsl-rl and skrl.
-- **Large-scale Kitchen Manipulation Dataset** – Released a dataset with 219 unique tasks (89 from Lightwheel-Robocasa-Tasks, 130 from Lightwheel-LIBERO-Tasks) and 4 robots (LeRobot, ARX-X7s, Unitree G1, Agilex-Piper). The dataset contains 21,500 demonstration episodes (20,537,015 frames), with 50 episodes for each (robot, task) pair, captured in diverse, interactive kitchen environments. [👉 View and download the dataset on Hugging Face](https://huggingface.co/LightwheelAI/datasets)
-- **Decoupled Policy API** – Adopts a server–client architecture that decouples policy execution from simulation-side environments and framework dependencies. Built with zero-copy data exchange, the API minimizes memory overhead and enables ultra-low-latency, high-throughput policy–simulation interactions.
-
-## Quick Start
-
-### Prerequisites
-
-- **OS**: Linux (Primary support) / NVIDIA GPU required
-- **Python**: 3.11
-- **CUDA**: 12.8 (Recommended)
-- **NVIDIA Driver**: 570.133.07 (Recommended)
-- **Hardware**: NVIDIA RTX GPU for optimal ray-tracing performance
-
-### Installation
-
-1. **Create Conda Environment**
-```bash
-conda create -n lw_benchhub python=3.11 -y
-conda activate lw_benchhub
+/home/ubuntu/isaacsim_mycode/optionB_lightwheel/
+  envs/lw_benchhub/                    # local conda environment used in logs
+  logs/                                # raw experiment logs and intermediate summaries
+  final_results/                       # curated result summaries used by this README
+  src/LW-BenchHub/                     # Lightwheel / LW-BenchHub source tree
 ```
 
-2. **Quick Install**
-```bash
-sudo apt-get update
-sudo apt-get install git-lfs
-git lfs install
+Inside `src/LW-BenchHub/`:
 
-git clone https://github.com/LightwheelAI/lw_benchhub
-cd lw_benchhub
-git lfs pull
-bash ./install.sh # Refer to the Documentation for custom installation steps
+```text
+bench_robocasa_lw.py                  # throughput benchmark for Lightwheel RoboCasa tasks
+read_contact_forces_lw.py             # reads ContactSensor data.net_forces_w from env.scene.sensors
+check_augmented_obs_lw.py             # prints base/contact/augmented observation shapes
+check_augmented_obs_summary.py        # same idea as above, but writes a compact summary file
+contact_policy_input_check.py         # toggles USE_CONTACT and reports policy input shape
+check_contact_obs_wrapper.py          # contact-feature extraction smoke test
+check_contact_obs_drawer.py           # drawer-task variant of contact observation smoke test
+check_train_signal_lw.py              # TRAIN-mode smoke test; prints reward/done/info signals
+drawer_rl_train.py                    # minimal experimental PPO loop for drawer contact/no-contact comparison
+analyze_drawer_rl.py                  # analyzes two drawer RL JSON outputs
+analyze_drawer_rl_multiseed.py        # analyzes multi-seed drawer RL outputs
+probe_drawer.py, probe_v2.py          # exploratory scripts for drawer task internals
+try_make_robocasa_env_lw.py           # currently appears to be a patch helper, not the original env smoke test
+
+configs/                              # upstream LW-BenchHub configs for teleop/RL/env server
+docker/                               # docker and environment setup files
+lw_benchhub/                          # upstream Lightwheel core package
+lw_benchhub_tasks/                    # task definitions, including Lightwheel LIBERO/RoboCasa tasks
+lw_benchhub_rl/                       # upstream RL configs and helpers
+policy/                               # policy deployment code for PI / GR00T
+third_party/IsaacLab-Arena/           # Isaac Lab-Arena dependency
 ```
 
+Locally modified source files found by `git status`:
 
+- `lw_benchhub/core/tasks/base.py`: wraps `from lightwheel_sdk.loader import ENDPOINT` in an `ImportError` fallback using `LIGHTWHEEL_ENDPOINT` or `https://api.lightwheel.net`.
+- `lw_benchhub_tasks/lightwheel_libero_tasks/libero_90/L90K1_open_the_bottom_drawer_of_the_cabinet.py`: removes one `akita_black_bowl` object config from `_get_obj_cfgs`.
+- Several USD/ONNX asset files are marked modified because Git LFS pointer files appear to have been replaced by full local assets/checkpoints.
+- `.bak`, `__pycache__`, and local experiment scripts are untracked.
 
-## Launch Your Task
+## Environment Setup
 
+The recorded Lightwheel environment uses:
 
-### Teleoperation Data Collection
+- OS/GPU from logs: Ubuntu 22.04.5, NVIDIA GeForce RTX 4090, driver `560.35.05`.
+- Python: `3.11`; install logs show `Python 3.11.15` in `/isaac-sim/mycode/optionB_lightwheel/envs/lw_benchhub`.
+- Isaac Sim: `isaacsim[all,extscache]==5.0.0`.
+- Isaac Lab: installed from `third_party/IsaacLab-Arena/submodules/IsaacLab`.
+- Isaac Lab-Arena: editable install from `third_party/IsaacLab-Arena`.
+- LW-BenchHub: editable install from this repository, package version `0.1.0`.
+- Lightwheel SDK: install logs show `lightwheel-sdk==1.0.3`; `pyproject.toml` requires `lightwheel-sdk>=1.0.0`.
+- CUDA/PyTorch: `install.sh` installs `torch==2.7.0` / `torchvision==0.22.0` from CUDA 12.8 wheels. `docker/environment.yml` is older and lists `torch==2.5.1`, so prefer the live `install.sh` / install logs for this local setup.
+- Pinocchio: install logs show conda `pinocchio==4.0.0`; `docker/environment.yml` lists `pinocchio=3.6.0`, again likely older than the current local environment.
 
-Start collecting demonstration data with different data collection configurations:
-
-```bash
-# Use PandaOmron robot configuration, `pandaomron.yml`
-python ./lw_benchhub/scripts/teleop/teleop_main.py --task_config pandaomron
-```
-
-To enable recording demonstrations, set `record` to `true` in the configuration file.
+Typical activation in this workspace:
 
 ```bash
-record: true
+source /home/ubuntu/isaacsim_mycode/optionB_lightwheel/opt/miniforge3/etc/profile.d/conda.sh
+conda activate /home/ubuntu/isaacsim_mycode/optionB_lightwheel/envs/lw_benchhub
+cd /home/ubuntu/isaacsim_mycode/optionB_lightwheel/src/LW-BenchHub
 ```
 
-### Trajectory Replay
+Some logs use the mounted path `/isaac-sim/mycode/optionB_lightwheel/...` for the same project tree. If running inside that container/mount, use that prefix instead.
 
-Replay collected demonstrations for analysis:
+If Pinocchio/shared-library errors occur, check `LD_LIBRARY_PATH`. A useful pattern is to include the conda environment libraries before launching Isaac Sim scripts:
 
 ```bash
-# State-based replay
-python ./lw_benchhub/scripts/teleop/replay_demos.py --dataset_file "/path/to/your/dataset.hdf5" --enable_cameras
-
-# Action-based replay
-python ./lw_benchhub/scripts/teleop/replay_action_demo.py \
-    --dataset_file /path/to/your/dataset.hdf5 \
-    --replay_mode action \
-    --enable_cameras
-
-# JointTarget-based replay
-python ./lw_benchhub/scripts/teleop/replay_action_demo.py \
-    --dataset_file /path/to/your/dataset.hdf5 \
-    --replay_mode joint_target \
-    --enable_cameras
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}"
 ```
 
-### Reinforcement Learning
+## How to Run
 
-LW-BenchHub provides a complete RL pipeline:
-#### Train
-```bash
-# Start training with default configuration
-bash train.sh # default preset uses LiftObj (state variant)
+All Lightwheel scripts below are meant to be run from `src/LW-BenchHub` after activating the environment.
 
-# Custom training configuration
-python ./lw_benchhub/scripts/rl/train.py \
-    --task_config lerobot_liftobj_state \
-    --headless
-```
-#### Evaluation
+### Early Isaac Sim ButtonPressProxy benchmark
+
+The early proxy benchmark code is outside this repository:
 
 ```bash
-# Evaluate with default settings
-bash eval.sh
-
-# Custom evaluation
-python ./lw_benchhub/scripts/rl/play.py \
-    --task_config lerobot_liftobj_state_play
+cd /home/ubuntu/isaacsim_mycode
+python isaac_button_gpu_benchmark_v4.py --num_envs 256 --num_steps 2000 --gpu 0 --csv speed_results-cpu-256.csv
+python isaac_button_gpu_benchmark_v4.py --num_envs 256 --num_steps 2000 --gpu 1 --csv speed_results-gpu-256.csv
 ```
 
+Important: the recorded `gpu_set_ok=False` means the GPU-requested run did not actually enable PhysX GPU Dynamics, so these results should be treated as default-physics/pipeline baselines only.
 
+### Lightwheel RoboCasa throughput benchmark
 
-## Project Structure
+Default task values in `bench_robocasa_lw.py`:
 
+- `TASK=L90K1PutTheBlackBowlOnThePlate`
+- `ROBOT=DoublePiper-Abs`
+- `LAYOUT=libero-1-1`
+- `DEVICE=cuda:0`
+- `NUM_ENVS=1`
+- `NUM_STEPS=200`
+- `SOURCES=objaverse,lightwheel,aigen_objs`
 
+Example:
 
-### Core Components
-
-| Component | Description |
-|-----------|-------------|
-| **configs** | This directory contains configuration files related to data collection, as well as the training and evaluation of reinforcement learning tasks. |
-| **lw_benchhub** | This module provides `core` functionalities, including simulation scene generation, asset logic control, robot control, entry-point scripts, and utility functions. |
-| **policy** | This directory focuses on the implementation of policy algorithms, covering both imitation learning (IL) and reinforcement learning (RL) strategies. The codebase is designed for modular experimentation and systematic benchmarking of various policy architectures. |
-| **third_party** | This folder contains **Isaac-Lab Arena** dependency. To ensure reproducibility and maintainability, these environments are preserved in their original form as much as possible. |
-| **lw_benchhub_tasks** | This directory defines task specifications. Each task, such as `OpenOven`, includes its own success criteria, task-related asset control and item placement, as well as a detailed task description. |
-| **lw_benchhub_rl** | This module implements reinforcement learning (RL) pipelines, algorithms, and training/evaluation scripts. It includes preset configurations for common RL tasks, wrappers for integrating with `lw_benchhub.core`, and utilities for distributed experiment management. Use this module to launch RL experiments, customize RL agents, and evaluate learning performance. |
-
-### Launch Scripts
-
-- **`teleop.sh`** - Launches the teleoperation mode, allowing real-time robot control via VR controllers or other input devices. Useful for data collection, demonstration, or manual intervention scenarios.
-- **`train.sh`** - Starts the training process for reinforcement learning or imitation learning. This script automatically loads configuration files, initializes environments and policies, and begins the training loop.
-- **`eval.sh`** - Evaluates trained policies or models. Supports performance testing across different tasks and environments, and outputs evaluation metrics.
-- **`install.sh`** - Installs all required dependencies for the project, including Python packages, third-party libraries, and some system dependencies, ensuring a consistent development and runtime environment.
-
-## Documentation
-
-For comprehensive guides, API references, and advanced usage examples, visit our [Official Documentation](https://docs.lightwheel.net/lw_benchhub).
-
-## Citation
-
-If you use LW-BenchHub in your research or projects, please cite us:
-
-```
-@software{Lightwheel_Team_LW-BenchHub_Lightwheel_s_End-to-End,
-  author = {{Lightwheel Team}},
-  title = {{LW-BenchHub: Lightwheel's End-to-End Embodied AI Simulation Platform}},
-  url = {https://github.com/lightwheel-ai/lw_benchhub}
-}
+```bash
+TASK=L90K1PutTheBlackBowlOnThePlate \
+ROBOT=DoublePiper-Abs \
+LAYOUT=libero-1-1 \
+DEVICE=cuda:0 \
+NUM_ENVS=16 \
+NUM_STEPS=200 \
+python bench_robocasa_lw.py
 ```
 
+To reproduce the scaling sweep:
 
-## License
+```bash
+for n in 1 2 4 8 16; do
+  TASK=L90K1PutTheBlackBowlOnThePlate \
+  ROBOT=DoublePiper-Abs \
+  LAYOUT=libero-1-1 \
+  DEVICE=cuda:0 \
+  NUM_ENVS=$n \
+  NUM_STEPS=200 \
+  python bench_robocasa_lw.py 2>&1 | tee /home/ubuntu/isaacsim_mycode/optionB_lightwheel/logs/bench_l90k1_numenvs_${n}.log
+done
+```
 
-This project is licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+### Contact force reading
 
-Copyright 2025 Lightwheel Team
+```bash
+TASK=L90K1PutTheBlackBowlOnThePlate \
+ROBOT=DoublePiper-Abs \
+LAYOUT=libero-1-1 \
+DEVICE=cuda:0 \
+NUM_ENVS=1 \
+NUM_STEPS=30 \
+python read_contact_forces_lw.py
+```
+
+This iterates over `env.scene.sensors`, reads `sensor.data.net_forces_w` when present, and prints force tensor shape plus norm statistics.
+
+### Augmented observation check
+
+```bash
+TASK=L90K1PutTheBlackBowlOnThePlate \
+ROBOT=DoublePiper-Abs \
+LAYOUT=libero-1-1 \
+DEVICE=cuda:0 \
+NUM_ENVS=1 \
+NUM_STEPS=30 \
+OUT=/home/ubuntu/isaacsim_mycode/optionB_lightwheel/logs/aug_obs_summary_l90k1.txt \
+python check_augmented_obs_summary.py
+```
+
+`check_augmented_obs_lw.py` prints the same information to stdout without the compact summary-file interface.
+
+### Contact-aware policy input check
+
+Without contact features:
+
+```bash
+USE_CONTACT=0 \
+OUT=/home/ubuntu/isaacsim_mycode/optionB_lightwheel/logs/policy_input_l90k1_nocontact.txt \
+python contact_policy_input_check.py
+```
+
+With contact features:
+
+```bash
+USE_CONTACT=1 \
+OUT=/home/ubuntu/isaacsim_mycode/optionB_lightwheel/logs/policy_input_l90k1_contact.txt \
+python contact_policy_input_check.py
+```
+
+For the RL-ready LiftObj smoke test:
+
+```bash
+TASK=LiftObj \
+ROBOT=LeRobot-RL \
+LAYOUT=robocasakitchen-9-8 \
+RL=LeRobotLiftObjStateRL \
+MODE=TRAIN \
+USE_CONTACT=1 \
+python contact_policy_input_check.py
+```
+
+### TRAIN-mode reward / termination smoke test
+
+```bash
+TASK=L90K1PutTheBlackBowlOnThePlate \
+ROBOT=DoublePiper-Abs \
+LAYOUT=libero-1-1 \
+DEVICE=cuda:0 \
+NUM_ENVS=1 \
+NUM_STEPS=50 \
+OUT=/home/ubuntu/isaacsim_mycode/optionB_lightwheel/logs/train_signal_l90k1.txt \
+python check_train_signal_lw.py
+```
+
+For the LiftObj RL config:
+
+```bash
+TASK=LiftObj \
+ROBOT=LeRobot-RL \
+LAYOUT=robocasakitchen-9-8 \
+RL=LeRobotLiftObjStateRL \
+MODE=TRAIN \
+NUM_ENVS=8 \
+python check_train_signal_lw.py
+```
+
+## Benchmark Results
+
+Curated results are in:
+
+- `/home/ubuntu/isaacsim_mycode/optionB_lightwheel/final_results/bench_l90k1_summary.csv`
+- `/home/ubuntu/isaacsim_mycode/optionB_lightwheel/final_results/final_experiment_summary.txt`
+
+Lightwheel real RoboCasa-style task benchmark:
+
+| task | robot | layout | device | num_envs | num_steps | elapsed_time_sec | sim_steps_per_sec | env_steps_per_sec | speedup_vs_1env |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| L90K1PutTheBlackBowlOnThePlate | DoublePiper-Abs | libero-1-1 | cuda:0 | 1 | 200 | 3.8974 | 51.32 | 51.32 | 1.00 |
+| L90K1PutTheBlackBowlOnThePlate | DoublePiper-Abs | libero-1-1 | cuda:0 | 2 | 200 | 4.0131 | 49.84 | 99.67 | 1.94 |
+| L90K1PutTheBlackBowlOnThePlate | DoublePiper-Abs | libero-1-1 | cuda:0 | 4 | 200 | 3.9702 | 50.38 | 201.50 | 3.93 |
+| L90K1PutTheBlackBowlOnThePlate | DoublePiper-Abs | libero-1-1 | cuda:0 | 8 | 200 | 3.9698 | 50.38 | 403.04 | 7.85 |
+| L90K1PutTheBlackBowlOnThePlate | DoublePiper-Abs | libero-1-1 | cuda:0 | 16 | 200 | 4.0752 | 49.08 | 785.25 | 15.30 |
+
+Early Isaac Sim proxy baseline examples:
+
+| backend | task | num_envs | num_steps | elapsed_time_sec | sim_steps_per_sec | env_steps_per_sec | gpu_requested | gpu_set_ok |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| IsaacSim-CPU | ButtonPressProxy | 256 | 2000 | 304.1994 | 6.57 | 1683.11 | False | False |
+| IsaacSim-GPU | ButtonPressProxy | 256 | 2000 | 307.4152 | 6.51 | 1665.50 | True | False |
+
+Because `gpu_set_ok=False`, the second proxy row is not evidence of actual GPU Dynamics speedup.
+
+## Contact Sensor Extension
+
+For `L90K1PutTheBlackBowlOnThePlate`, the contact-force script observed these scene sensors:
+
+- `ee_frame`: present, but no `net_forces_w` field.
+- `akita_black_bowl_contact`: `net_forces_w` shape `(1, 1, 3)`.
+- `plate_contact`: `net_forces_w` shape `(1, 1, 3)`.
+
+Recorded non-zero contact examples from `logs/contact_l90k1.log`:
+
+- Step 2: `akita_black_bowl_contact` max norm `35.374809`, `plate_contact` max norm `0.000000`.
+- Step 5: `akita_black_bowl_contact` max norm `5.903462`, `plate_contact` max norm `14.725915`.
+- Step 29: `akita_black_bowl_contact` max norm `5.896498`, `plate_contact` max norm `14.713237`.
+
+The observation augmentation code:
+
+1. Flattens the base observation returned by `env.reset()` / `env.step()`.
+2. Iterates over `env.scene.sensors`.
+3. Reads `data.net_forces_w`.
+4. Computes `torch.linalg.norm(force, dim=-1)`.
+5. Reshapes each sensor feature to `(num_envs, -1)`.
+6. Concatenates contact features to the base observation.
+
+For `L90K1PutTheBlackBowlOnThePlate`:
+
+| mode | base_obs_shape | contact_obs_shape | policy/augmented shape |
+|---|---:|---:|---:|
+| no contact in policy input | `(1, 83)` | `(1, 2)` | `(1, 83)` |
+| with contact in policy input | `(1, 83)` | `(1, 2)` | `(1, 85)` |
+
+Contact feature names:
+
+```text
+akita_black_bowl_contact_force_norm_0
+plate_contact_force_norm_0
+```
+
+For `LiftObj` with `LeRobot-RL`, `LeRobotLiftObjStateRL`, layout `robocasakitchen-9-8`:
+
+| mode | base_obs_shape | contact_obs_shape | policy_input_shape |
+|---|---:|---:|---:|
+| no contact | `(1, 57)` | `(1, 8)` | `(1, 57)` |
+| with contact | `(1, 57)` | `(1, 8)` | `(1, 65)` |
+
+The LiftObj contact names recorded are:
+
+```text
+base_contact_force_norm_0
+left_gripper_contact_force_norm_0
+right_gripper_contact_force_norm_0
+gripper_table_contact_force_norm_0
+jaw_table_contact_force_norm_0
+gripper_object_contact_force_norm_0
+jaw_object_contact_force_norm_0
+object_contact_force_norm_0
+```
+
+## Important Notes
+
+- The early Isaac Sim proxy task is useful for pipeline validation but is not a real RoboCasa task.
+- `gpu_requested=True` is not the same as verified GPU Dynamics. The recorded proxy logs/CSVs show `gpu_set_ok=False`, so those numbers must not be described as actual GPU physics acceleration.
+- The Lightwheel benchmark is the stronger result because it runs a real Lightwheel RoboCasa-style task with parallel environments.
+- Lightwheel running on `cuda:0` and Isaac Sim/Isaac Lab using GPU tensors does not automatically prove that every PhysX component is using GPU Dynamics. Phrase conclusions as "parallel Isaac Sim / Lightwheel throughput" unless GPU Dynamics has been independently verified.
+
+## Known Issues
+
+- Isaac Sim / Isaac Lab / Lightwheel setup is dependency-sensitive. Pinocchio, editable Isaac Lab installs, Git LFS assets, CUDA/PyTorch versions, and shared-library paths can all affect startup.
+- `try_make_robocasa_env_lw.py` currently looks like a patch helper that rewrites itself, not a clean smoke-test script.
+- Several generated/local files are untracked (`*.bak`, `__pycache__`, `py_compile`, experiment scripts).
+- Several asset/checkpoint files are marked modified because local full binaries replaced Git LFS pointer placeholders.
+- Contact observations are extracted and concatenated, but they are not yet cleanly integrated into the official policy-learning pipeline.
+- The official skrl PPO pipeline was smoke-tested for LiftObj; the environment and reward terms were created, but model initialization failed because the observation input was `None`.
+- The minimal `drawer_rl_train.py` is experimental and self-contained; it should not be treated as a final learning benchmark yet.
+- A rigorous with-contact vs without-contact learning-performance comparison is still missing.
+
+## Future Work
+
+- Compare Lightwheel / Isaac Sim throughput against original RoboCasa / MuJoCo on matched tasks, robots, and observation settings.
+- Test more Lightwheel RoboCasa tasks beyond `L90K1PutTheBlackBowlOnThePlate`.
+- Verify actual PhysX GPU Dynamics separately from general CUDA/device use.
+- Move local experiment scripts into a dedicated `experiments/` or `scripts/feasibility/` directory.
+- Add clean CSV writers for benchmark and contact-observation scripts.
+- Integrate contact observations into the official RL observation pipeline instead of only constructing policy inputs in standalone scripts.
+- Run controlled with-contact vs without-contact learning comparisons across multiple seeds.
+- Prepare a final report that separates proxy-task evidence from real Lightwheel task evidence.
+
+## Suggested Script Renaming
+
+No large code rename has been performed. Suggested cleanup names:
+
+- `bench_robocasa_lw.py` -> `experiments/benchmark_lightwheel_robocasa.py`
+- `read_contact_forces_lw.py` -> `experiments/read_contact_forces.py`
+- `check_augmented_obs_summary.py` -> `experiments/check_augmented_observation.py`
+- `contact_policy_input_check.py` -> `experiments/check_contact_policy_input.py`
+- `check_train_signal_lw.py` -> `experiments/check_train_signals.py`
+- `try_make_robocasa_env_lw.py` -> inspect first; it currently appears mislabeled and should either be restored as an env smoke test or renamed as a patch helper.
+
+## Upstream LW-BenchHub
+
+This codebase is based on LW-BenchHub, a Lightwheel benchmark hub built on Isaac Lab-Arena for embodied AI and kitchen manipulation tasks. Upstream documentation and package metadata are still relevant for general installation, teleoperation, and RL workflows, but this README focuses on the local RoboCasa/Isaac Sim feasibility experiments.

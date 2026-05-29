@@ -47,22 +47,6 @@ class L90K1OpenTheBottomDrawerOfTheCabinet(LwTaskBase):
 
     def _get_obj_cfgs(self):
         cfgs = []
-        cfgs.append(
-            dict(
-                name=f"akita_black_bowl",
-                obj_groups="bowl",
-                graspable=True,
-                washable=True,
-                asset_name="Bowl008.usd",
-                init_robot_here=True,
-                placement=dict(
-                    fixture=self.dining_table,
-                    size=(0.50, 0.5),
-                    margin=0.02,
-                    pos=(0.1, -0.3),
-                ),
-            )
-        )
 
         cfgs.append(
             dict(
